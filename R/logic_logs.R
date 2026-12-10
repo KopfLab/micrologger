@@ -243,8 +243,7 @@ ml_summarize_logs <- function(
 #' @param show_points whether to overlay the individual data points
 #' @param show_error_range whether to show the error range (ribbon) around the values
 #' @param include_outliers whether to include values flagged as outliers
-#' @param scale_color ggplot color scale to apply
-#' @param scale_fill ggplot fill scale to apply
+#' @param color_values character vector of colors for the `color` (and error range fill) aesthetic. Only used if it provides enough colors for all distinct values of `color` in the plotted data, otherwise falls back to the default ggplot hue palette (which generates as many colors as needed) so no traces are hidden. Pass `NULL` to always use the ggplot default. The color mapping is determined from the full time range (not just `timescale_lim`) so colors stay consistent when zooming.
 #' @param text_size base text size for the plot theme
 #' @export
 ml_plot_logs <- function(
@@ -261,8 +260,7 @@ ml_plot_logs <- function(
   show_error_range = FALSE,
   include_outliers = TRUE,
   include_snapshot_only_values = !is.null(filter_paths),
-  scale_color = scale_color_brewer(palette = "Dark2"),
-  scale_fill = scale_fill_brewer(palette = "Dark2"),
+  color_values = scales::brewer_pal(palette = "Dark2")(8),
   text_size = 14
 ) {
   # safety checks
@@ -276,6 +274,11 @@ ml_plot_logs <- function(
     check_arg(
       is.null(filter_paths) || is_character(filter_paths),
       "must be a vector of variable paths"
+    )
+  color_values |>
+    check_arg(
+      is.null(color_values) || is_character(color_values),
+      "must be a character vector of colors"
     )
 
   # plot df
@@ -319,8 +322,6 @@ ml_plot_logs <- function(
       color = {{ color }},
       linetype = {{ linetype }}
     ) +
-    scale_color +
-    scale_fill +
     facet_grid(
       rows = vars(var_w_units),
       cols = vars({{ panel }}),
@@ -346,6 +347,29 @@ ml_plot_logs <- function(
         labels = labels_duration(),
         expand = if (!is.null(timescale_lim)) FALSE else waiver()
       )
+  }
+
+  # color mapping: determined from the full time range (i.e. BEFORE applying
+  # the time limits) so that colors stay the same when zooming in/out. Uses the
+  # color values if there are enough for all distinct values, otherwise falls
+  # back to the ggplot default hue palette (which has as many colors as needed)
+  color_map <- NULL
+  color_quo <- rlang::enquo(color)
+  if (!rlang::quo_is_null(color_quo) && nrow(plot_df) > 0) {
+    color_vals <- rlang::eval_tidy(color_quo, plot_df)
+    color_levels <- if (is.factor(color_vals)) {
+      levels(droplevels(color_vals))
+    } else {
+      sort(unique(as.character(color_vals)))
+    }
+    color_map <- if (
+      !is.null(color_values) && length(color_values) >= length(color_levels)
+    ) {
+      color_values[seq_along(color_levels)]
+    } else {
+      scales::hue_pal()(length(color_levels))
+    }
+    names(color_map) <- color_levels
   }
 
   # limits
@@ -414,6 +438,15 @@ ml_plot_logs <- function(
         ) +
         theme_void()
     )
+  }
+
+  # color scale (mapping determined from the full time range, see above)
+  if (!is.null(color_map)) {
+    p <- p +
+      scale_color_manual(
+        values = color_map,
+        aesthetics = c("color", "fill")
+      )
   }
 
   # add data

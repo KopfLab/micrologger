@@ -18,8 +18,7 @@ ml_plot_logs(
   show_error_range = FALSE,
   include_outliers = TRUE,
   include_snapshot_only_values = !is.null(filter_paths),
-  scale_color = scale_color_brewer(palette = "Dark2"),
-  scale_fill = scale_fill_brewer(palette = "Dark2"),
+  color_values = (scales::brewer_pal(palette = "Dark2"))(8),
   text_size = 14
 )
 }
@@ -50,9 +49,7 @@ ml_plot_logs(
 
 \item{include_snapshot_only_values}{if a variable path only has values from snapshot, should they still be plotted? By default NO unless \code{filter_paths} makes specific selections.}
 
-\item{scale_color}{ggplot color scale to apply}
-
-\item{scale_fill}{ggplot fill scale to apply}
+\item{color_values}{character vector of colors for the \code{color} (and error range fill) aesthetic. Only used if it provides enough colors for all distinct values of \code{color} in the plotted data, otherwise falls back to the default ggplot hue palette (which generates as many colors as needed) so no traces are hidden. Pass \code{NULL} to always use the ggplot default. The color mapping is determined from the full time range (not just \code{timescale_lim}) so colors stay consistent when zooming.}
 
 \item{text_size}{base text size for the plot theme}
 }
