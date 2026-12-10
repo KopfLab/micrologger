@@ -139,7 +139,8 @@ experiments_server <- function(
         bslib::nav_panel(
           value = "data",
           "Data",
-          logs_plot_ui(ns("logs_plot"))
+          # keep the plot options from the previous experiment
+          logs_plot_ui(ns("logs_plot"), options = logs$get_plot_options())
         ),
         if (data$is_owner_or_admin()) {
           generate_experiment_configuration_ui(

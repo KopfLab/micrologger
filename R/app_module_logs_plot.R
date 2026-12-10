@@ -80,6 +80,8 @@ logs_plot_server <- function(
       ) {
         log_devices$select_rows(ids = log_devices$get_all_ids())
         devices_selected_for_exp(exp_id)
+        # plot right away (if traces are selected too)
+        refresh_plot()
       }
     })
 
@@ -118,6 +120,48 @@ logs_plot_server <- function(
       dom = "ft"
     )
 
+    ## auto-select traces when an experiment is loaded: the first experiment
+    ## starts with the OD reading, switching to another experiment keeps the
+    ## previously selected traces (those that exist in the new experiment,
+    ## falling back to the OD reading if none of them do)
+    default_trace_paths <- "sensor.reading.OD"
+    traces_selected_for_exp <- reactiveVal(NULL)
+    last_trace_selection <- reactiveVal(NULL)
+
+    # remember the trace selection (only once the selection for the current
+    # experiment has been established so that the clean up of selections when
+    # switching experiments doesn't overwrite it)
+    observeEvent(
+      log_traces$get_selected_ids(),
+      {
+        if (
+          identical(
+            traces_selected_for_exp(),
+            isolate(data$get_current_exp()$exp_id)
+          )
+        ) {
+          last_trace_selection(log_traces$get_selected_ids())
+        }
+      },
+      ignoreNULL = FALSE
+    )
+
+    observeEvent(log_traces$is_table_reloaded(), {
+      exp_id <- data$get_current_exp()$exp_id
+      if (!identical(traces_selected_for_exp(), exp_id)) {
+        all_ids <- log_traces$get_all_ids()
+        ids <- intersect(last_trace_selection(), all_ids)
+        if (is_empty(ids)) {
+          ids <- intersect(default_trace_paths, all_ids)
+        }
+        log_traces$select_rows(ids = ids)
+        traces_selected_for_exp(exp_id)
+        last_trace_selection(ids)
+        # plot right away (if devices are selected too)
+        refresh_plot()
+      }
+    })
+
     # PLOT ===========
 
     ## reset =============
@@ -139,22 +183,28 @@ logs_plot_server <- function(
       values$zoom_stack <- list(list(zoom = NULL, x_min = NULL, x_max = NULL))
     })
 
-    ## zoom buttons
-    observeEvent(values$valid_plot, {
-      req(data$has_exp_loaded())
-      shinyjs::toggleState("zoom_all", condition = values$valid_plot)
-      shinyjs::toggleState("zoom_move_left", condition = values$valid_plot)
-      shinyjs::toggleState("zoom_move_right", condition = values$valid_plot)
-      shinyjs::toggleState("zoom_back", condition = values$valid_plot)
-      shinyjs::toggleState(
-        "plot_download-download_dialog",
-        condition = values$valid_plot
-      )
-      shinyjs::toggleState(
-        "data_download-download_dialog",
-        condition = values$valid_plot
-      )
-    })
+    ## zoom & download buttons
+    # note: the plot UI is re-rendered (with these buttons disabled) whenever a
+    # different experiment is loaded so the state is (re)applied both when the
+    # plot validity changes AND whenever the plot is rendered (which only
+    # happens once the new UI exists) - otherwise switching between two
+    # experiments with valid plots leaves the buttons disabled
+    update_plot_buttons <- function() {
+      valid <- isolate(values$valid_plot)
+      for (
+        btn in c(
+          "zoom_all",
+          "zoom_move_left",
+          "zoom_move_right",
+          "zoom_back",
+          "plot_download-download_dialog",
+          "data_download-download_dialog"
+        )
+      ) {
+        shinyjs::toggleState(btn, condition = valid)
+      }
+    }
+    observeEvent(values$valid_plot, update_plot_buttons())
 
     ## refresh ====
 
@@ -228,7 +278,11 @@ logs_plot_server <- function(
     })
 
     output$data_plot <- renderPlot(
-      generate_plot(),
+      {
+        plot <- generate_plot()
+        update_plot_buttons()
+        plot
+      },
       res = 96
       #height = eventReactive(values$refresh_data_plot, input$plot_height)
     )
@@ -439,11 +493,29 @@ logs_plot_server <- function(
     #     filter = "bottom"
     #   )
     # })
+
+    # return functions =====
+    list(
+      # current plot options (to restore them when the UI is re-rendered for
+      # a different experiment, see logs_plot_ui())
+      get_plot_options = function() {
+        isolate(list(
+          show_errors = input$show_errors,
+          show_points = input$show_points,
+          time_axis = input$time_axis,
+          color_aes = input$color_aes,
+          legend_position = input$legend_position,
+          font_size = input$font_size
+        ))
+      }
+    )
   })
 }
 
 
-logs_plot_ui <- function(id, plot_height = 500) {
+# @param options list of plot options (as returned by get_plot_options() from
+# logs_plot_server()) to start with, defaults are used for any missing ones
+logs_plot_ui <- function(id, plot_height = 500, options = list()) {
   ns <- NS(id)
 
   bslib::layout_sidebar(
@@ -474,15 +546,23 @@ logs_plot_ui <- function(id, plot_height = 500) {
         position = "right",
         width = "160",
         title = "Plot Options",
-        checkboxInput(ns("show_errors"), "Show errors", value = FALSE),
-        checkboxInput(ns("show_points"), "Show points", value = FALSE),
+        checkboxInput(
+          ns("show_errors"),
+          "Show errors",
+          value = options$show_errors %||% FALSE
+        ),
+        checkboxInput(
+          ns("show_points"),
+          "Show points",
+          value = options$show_points %||% FALSE
+        ),
         #checkboxInput(ns("show_outliers"), "Outliers:", value = TRUE),
         #checkboxInput(ns("overlay_exps"), Overlay Exps:", value = FALSE),
         radioButtons(
           ns("time_axis"),
           "Time axis:",
           choices = c("date & time" = "datetime", "duration" = "duration"),
-          selected = "datetime",
+          selected = options$time_axis %||% "datetime",
           inline = TRUE
         ),
         selectInput(
@@ -494,7 +574,7 @@ logs_plot_ui <- function(id, plot_height = 500) {
             "Label" = "label",
             "Label + Device" = "label_device"
           ),
-          selected = "label"
+          selected = options$color_aes %||% "label"
         ),
         ## implement linetype and panel (for multi experiment views)
         #   selectInput(
@@ -507,12 +587,12 @@ logs_plot_ui <- function(id, plot_height = 500) {
           ns("legend_position"),
           "Legend:",
           choices = c("right", "bottom", "top", "left", "hide"),
-          selected = "top"
+          selected = options$legend_position %||% "right"
         ),
         numericInput(
           ns("font_size"),
           "Font Size:",
-          value = 18,
+          value = options$font_size %||% 18,
           min = 6,
           step = 1
         )
