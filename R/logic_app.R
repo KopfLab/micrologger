@@ -109,7 +109,16 @@ get_experiment_devices_for_table_in_app <- function(
 
 
 # get devices for table in app
-get_unlinked_devices_for_table_in_app <- function(devices, timezone, user_id) {
+# @param only_available whether to only include devices not in use by any experiment
+get_unlinked_devices_for_table_in_app <- function(
+  devices,
+  timezone,
+  user_id,
+  only_available = FALSE
+) {
+  if (isTRUE(only_available)) {
+    devices <- devices |> filter(is.na(.data$control_exp_id))
+  }
   devices |>
     mutate(
       last_heard = .data$last_heard |>

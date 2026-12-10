@@ -517,7 +517,8 @@ experiments_server <- function(
       out <- data$get_unlinked_devices() |>
         get_unlinked_devices_for_table_in_app(
           timezone = get_timezone(),
-          user_id = data$get_user_id()
+          user_id = data$get_user_id(),
+          only_available = input$unlinked_only_available
         ) |>
         try_catch_cnds()
       out |> log_cnds(ns = ns)
@@ -546,7 +547,18 @@ experiments_server <- function(
         full_screen = TRUE,
         class = "border-0",
         min_height = 300,
-        module_selector_table_ui(ns("unlinked_devices"))
+        module_selector_table_ui(ns("unlinked_devices")),
+        div(
+          class = "d-flex justify-content-center",
+          checkboxInput(
+            ns("unlinked_only_available"),
+            "Show \"not in use\" only",
+            value = FALSE
+          ) |>
+            add_tooltip(
+              "Only show devices that are not in use by any experiment."
+            )
+        )
       ),
       footer = tagList(
         actionButton(

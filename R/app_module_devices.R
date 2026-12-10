@@ -25,7 +25,18 @@ devices_ui <- function(id) {
           shinyjs::disabled() |>
           add_tooltip(
             "Create a new experiment, link the selected devices to it and put it in control of the ones that are not in use by another experiment."
-          )
+          ),
+        div(
+          class = "d-flex justify-content-center",
+          checkboxInput(
+            ns("only_available"),
+            "Show \"not in use\" only",
+            value = FALSE
+          ) |>
+            add_tooltip(
+              "Only show devices that are not in use by any experiment."
+            )
+        )
       ),
       module_selector_table_ui(ns("devices"))
     ),
@@ -52,7 +63,8 @@ devices_server <- function(id, data, get_timezone, on_new_experiment) {
       out <- data$get_group_devices() |>
         get_unlinked_devices_for_table_in_app(
           timezone = get_timezone(),
-          user_id = data$get_user_id()
+          user_id = data$get_user_id(),
+          only_available = input$only_available
         ) |>
         try_catch_cnds()
       out |> log_cnds(ns = ns)
