@@ -89,7 +89,7 @@ get_experiment_devices_for_table_in_app <- function(
         TRUE ~ owner
       )
     ) |>
-    arrange(core_name) |>
+    arrange(tolower(core_name)) |>
     select(
       any_of(c(
         "core_id",
@@ -134,7 +134,7 @@ get_unlinked_devices_for_table_in_app <- function(devices, timezone, user_id) {
         TRUE ~ owner
       )
     ) |>
-    arrange(!is.na(control_exp_id), core_name) |>
+    arrange(tolower(core_name)) |>
     select(
       "core_id",
       Device = "core_name",
