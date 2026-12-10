@@ -53,6 +53,12 @@ ml_parse_logs <- function(
       ),
       # device label
       device_label = if_else(!is.na(.data$label), .data$label, .data$core_name),
+      # device label + name (just the name if there is no separate label)
+      device_label_name = if_else(
+        !is.na(.data$label) & .data$label != .data$core_name,
+        sprintf("%s (%s)", .data$label, .data$core_name),
+        .data$core_name
+      ),
       # factors
       parent = factor(.data$parent),
       # snapshot
@@ -136,6 +142,7 @@ ml_parse_logs <- function(
       "snapshot_id",
       "device" = "core_name",
       "label" = "device_label",
+      "label_device" = "device_label_name",
       "datetime" = "log_datetime",
       "duration.sec",
       "path" = "data_path",

@@ -491,7 +491,8 @@ logs_plot_ui <- function(id, plot_height = 500) {
           choices = c(
             "None" = NA_character_,
             "Device" = "device",
-            "Label" = "label"
+            "Label" = "label",
+            "Label + Device" = "label_device"
           ),
           selected = "label"
         ),
