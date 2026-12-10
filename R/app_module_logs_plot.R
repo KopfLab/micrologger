@@ -232,11 +232,13 @@ logs_plot_server <- function(
           n = sum(.data$n)
         ) |>
         arrange(.data$parent, .data$variable) |>
+        mutate(records = numbers_to_text(.data$n)) |>
         select(
           "path",
           "category" = "parent",
           "Variable" = "var_w_units",
-          "Records" = "n"
+          "Records" = "records",
+          "n"
         ) |>
         try_catch_cnds()
       out |> log_cnds(ns = ns)
@@ -251,9 +253,10 @@ logs_plot_server <- function(
       # row grouping
       extensions = "RowGroup",
       rowGroup = list(dataSrc = 1),
-      # make path columns invisible
+      # make path & category & n columns invisible, sort records by n
       columnDefs = list(
-        list(visible = FALSE, targets = 0:1)
+        list(visible = FALSE, targets = c(0:1, 4)),
+        list(orderData = 4, targets = 3)
       ),
       paging = FALSE,
       dom = "ft"

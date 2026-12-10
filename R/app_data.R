@@ -871,9 +871,19 @@ data_server <- function(
       logs <- get_experiments() |>
         select("exp_id", "exp" = "name") |>
         right_join(logs, by = "exp_id")
+      # count only actual log records (not the values from device snapshots
+      # or the extra rows generated for stepwise plotting of discrete values)
+      n_records <- sum(!logs$is_snap & !logs$is_step)
+      n_snaps <- dplyr::n_distinct(logs$snapshot_id[logs$is_snap])
       log_success(
         ns = ns,
-        user_msg = format_inline("Retrieved {nrow(logs)} log records.")
+        user_msg = format_inline(
+          "Retrieved {numbers_to_text(n_records)} log {qty(n_records)}record{?s}",
+          if (n_snaps > 0) {
+            " and {numbers_to_text(n_snaps)} device {qty(n_snaps)}snapshot{?s}"
+          },
+          "."
+        )
       )
       return(logs)
     })
