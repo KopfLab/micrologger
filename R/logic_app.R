@@ -156,6 +156,39 @@ get_unlinked_devices_for_table_in_app <- function(
     )
 }
 
+# download file name: <experiment name>_<date>_<time><ext>, with multiple
+# experiments each name is shortened (to max_chars) and they are joined by "_"
+get_download_name_in_app <- function(
+  exps,
+  timezone,
+  ext,
+  max_chars = 10L,
+  now = lubridate::now(tzone = timezone)
+) {
+  names <- if (is.null(exps) || nrow(exps) == 0) {
+    character(0)
+  } else {
+    if_else(
+      is.na(exps$name) | !nzchar(exps$name),
+      paste0("exp", exps$exp_id),
+      exps$name
+    )
+  }
+  if (length(names) > 1L) {
+    names <- stringr::str_trunc(names, max_chars, ellipsis = "") |>
+      stringr::str_trim()
+  }
+  prefix <- names |>
+    # replace characters that are not allowed in file names
+    stringr::str_replace_all("[/\\\\:*?\"<>|]", "_") |>
+    paste(collapse = "_")
+  paste0(
+    if (nzchar(prefix)) paste0(prefix, "_"),
+    format(now, "%Y-%m-%d_%H-%M-%S"),
+    ext
+  )
+}
+
 # plotting functions for the app ======
 
 get_empty_plot_in_app <- function(font_size, label = "no data") {

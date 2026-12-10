@@ -560,17 +560,23 @@ logs_plot_server <- function(
 
     # DOWNLOADS ============
 
+    ## download file names: experiment name(s) + current date & time
+    get_download_name <- function(ext) {
+      isolate({
+        get_download_name_in_app(
+          exps = data$get_current_exps(),
+          timezone = data$get_timezone(),
+          ext = ext
+        )
+      })
+    }
+
     ## plot download ====
     download_handler <- callModule(
       plotDownloadServer,
       "plot_download",
       plot_func = generate_plot,
-      filename_func = reactive({
-        paste0(format(
-          lubridate::now(),
-          '%Y-%m-%d_%H-%M-%S_micrologger_plot.pdf'
-        ))
-      })
+      filename_func = function() get_download_name(".pdf")
     )
 
     ## data download ====
@@ -590,12 +596,7 @@ logs_plot_server <- function(
       dataDownloadServer,
       "data_download",
       data_func = get_logs_for_download,
-      filename_func = reactive({
-        paste0(format(
-          lubridate::now(),
-          '%Y-%m-%d_%H-%M-%S_micrologger_data.zip'
-        ))
-      })
+      filename_func = function() get_download_name(".zip")
     )
 
     # SUMMARY (not implemented yet) ============

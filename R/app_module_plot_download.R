@@ -1,7 +1,7 @@
 #' Plot Download Server
 #' @param input,output,session standard Shiny module server arguments (supplied by [shiny::callModule()])
 #' @param plot_func reactive function generating the plot
-#' @param filename_func reactive function returning the default plot name
+#' @param filename_func function returning the default plot name (called every time the dialog opens)
 plotDownloadServer <- function(
   input,
   output,
@@ -12,8 +12,9 @@ plotDownloadServer <- function(
   # namespace
   ns <- session$ns
 
-  # save dialog
-  save_dialog <- reactive({
+  # save dialog (a function, not a reactive, so the default file name is
+  # generated anew - with the current date & time - every time it opens)
+  save_dialog <- function() {
     modalDialog(
       title = "Save plot",
       fade = FALSE,
@@ -32,7 +33,7 @@ plotDownloadServer <- function(
         modalButton("Close")
       )
     )
-  })
+  }
   observeEvent(input$download_dialog, showModal(save_dialog()))
 
   # download handler

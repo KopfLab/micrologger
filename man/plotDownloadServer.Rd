@@ -11,7 +11,7 @@ plotDownloadServer(input, output, session, plot_func, filename_func)
 
 \item{plot_func}{reactive function generating the plot}
 
-\item{filename_func}{reactive function returning the default plot name}
+\item{filename_func}{function returning the default plot name (called every time the dialog opens)}
 }
 \description{
 Plot Download Server

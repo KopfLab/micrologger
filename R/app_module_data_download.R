@@ -1,7 +1,7 @@
 #' Data Download Server
 #' @param input,output,session standard Shiny module server arguments (supplied by [shiny::callModule()])
 #' @param data_func reactive function providing the data
-#' @param filename_func reactive function returning the default file name
+#' @param filename_func function returning the default file name (called every time the dialog opens)
 dataDownloadServer <- function(
   input,
   output,
@@ -12,8 +12,9 @@ dataDownloadServer <- function(
   # namespace
   ns <- session$ns
 
-  # save dialog
-  save_dialog <- reactive({
+  # save dialog (a function, not a reactive, so the default file name is
+  # generated anew - with the current date & time - every time it opens)
+  save_dialog <- function() {
     modalDialog(
       title = "Save data",
       fade = FALSE,
@@ -51,7 +52,7 @@ dataDownloadServer <- function(
         modalButton("Close")
       )
     )
-  })
+  }
   observeEvent(input$download_dialog, showModal(save_dialog()))
   # block the download until at least one format checkbox is selected;
   # ignoreNULL = FALSE so the button is re-disabled when all boxes are cleared
