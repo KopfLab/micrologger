@@ -15,11 +15,11 @@ experiments_ui <- function(id) {
         icon = icon("flask"),
         bslib::card(
           full_screen = TRUE,
-          max_height = 320,
+          max_height = 350,
           bslib::layout_sidebar(
             sidebar = bslib::sidebar(
               position = "left",
-              width = "160",
+              width = "175",
               ml_help_link(
                 "https://github.com/KopfLab/micrologger/wiki/Experiments",
                 label = "Help",
@@ -47,12 +47,25 @@ experiments_ui <- function(id) {
                 icon = icon("eye-slash"),
                 style = "border: 0;"
               ) |>
-                add_tooltip("Collapse the experiments list.")
+                add_tooltip("Collapse the experiments list."),
+              # toggles between single and compare (multiple) experiments mode
+              actionButton(
+                ns("compare_experiments"),
+                "Compare",
+                icon = icon("layer-group"),
+                style = "border: 0;"
+              ) |>
+                add_tooltip(
+                  "Switch between viewing a single experiment and comparing multiple experiments."
+                )
             ),
             module_selector_table_ui(ns("experiments"))
           ),
           bslib::card_footer(
-            "Select the experiment you want to work with or add a new experiment."
+            span(
+              id = ns("experiments_footer"),
+              "Select the experiment you want to work with or add a new experiment."
+            )
           )
         )
       )

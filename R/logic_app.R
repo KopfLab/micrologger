@@ -158,13 +158,13 @@ get_unlinked_devices_for_table_in_app <- function(
 
 # plotting functions for the app ======
 
-get_empty_plot_in_app <- function(font_size) {
+get_empty_plot_in_app <- function(font_size, label = "no data") {
   ggplot() +
     annotate(
       "text",
       x = 0,
       y = 0,
-      label = "no data",
+      label = label,
       vjust = 0.5,
       hjust = 0.5,
       size = font_size
@@ -172,10 +172,46 @@ get_empty_plot_in_app <- function(font_size) {
     theme_void()
 }
 
-get_logs_plot_in_app <- function(logs, devices, ..., legend_position) {
-  p <- logs |>
-    filter(.data$device %in% !!devices) |>
-    ml_plot_logs(...)
+# @param devices data frame with the exp_id and device columns to include
+# @param panel_exps whether to show experiments side-by-side in separate panels
+# (only applies if there are multiple experiments)
+get_logs_plot_in_app <- function(
+  logs,
+  devices,
+  ...,
+  panel_exps = TRUE,
+  legend_position
+) {
+  logs <- logs |> semi_join(devices, by = c("exp_id", "device"))
+  if (panel_exps && n_distinct(logs$exp_id) > 1L) {
+    # experiment panel names (unique even if experiments have the same name)
+    logs <- logs |>
+      mutate(
+        exp_panel = if_else(
+          is.na(.data$exp) | !nzchar(.data$exp),
+          paste0("#", .data$exp_id),
+          .data$exp
+        )
+      ) |>
+      mutate(
+        .by = "exp_panel",
+        exp_panel = if (n_distinct(.data$exp_id) > 1L) {
+          sprintf("%s (#%s)", .data$exp_panel, .data$exp_id)
+        } else {
+          .data$exp_panel
+        }
+      ) |>
+      # keep the panels in experiment order
+      mutate(
+        exp_panel = factor(
+          .data$exp_panel,
+          levels = unique(.data$exp_panel[order(.data$exp_id)])
+        )
+      )
+    p <- logs |> ml_plot_logs(..., panel = exp_panel)
+  } else {
+    p <- logs |> ml_plot_logs(...)
+  }
 
   # legend position
   if (legend_position == "hide") {
@@ -191,9 +227,10 @@ get_logs_plot_in_app <- function(logs, devices, ..., legend_position) {
   return(p)
 }
 
+# @param devices data frame with the exp_id and device columns to include
 get_logs_for_download_in_app <- function(logs, devices, filter_paths) {
   logs |>
-    filter(.data$device %in% !!devices) |>
+    semi_join(devices, by = c("exp_id", "device")) |>
     filter(.data$path %in% filter_paths)
 }
 

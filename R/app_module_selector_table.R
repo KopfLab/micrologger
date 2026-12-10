@@ -83,6 +83,7 @@ module_selector_table_server <- function(
       order = list(), # ordering information
       filter = filter, # filter setting
       formatting_calls = formatting_calls, # formatting calls
+      selection = selection[1], # selection mode (can be changed later)
       options = list(paging = paging, ...) # data table options
     )
 
@@ -194,7 +195,7 @@ module_selector_table_server <- function(
                 filter = values$filter,
                 class = class,
                 container = container,
-                selection = selection,
+                selection = values$selection,
                 fillContainer = TRUE,
                 escape = if (
                   rlang::is_call(render_html_expr) &&
@@ -345,6 +346,26 @@ module_selector_table_server <- function(
     }
 
     # update options (always isolated! trigger independently)
+    # change the selection mode (none, single, multiple) - re-renders the table,
+    # when switching to single selection only the first selected row is kept
+    set_selection_mode <- function(mode = c("multiple", "single", "none")) {
+      mode <- match.arg(mode)
+      isolate({
+        if (identical(values$selection, mode)) {
+          return(invisible(FALSE))
+        }
+        log_debug(ns = ns, "switching to selection mode '", mode, "'")
+        values$selection <- mode
+        if (mode == "none" && length(values$selected_ids) > 0) {
+          values$selected_ids <- c()
+        } else if (mode == "single" && length(values$selected_ids) > 1) {
+          values$selected_ids <- values$selected_ids[1]
+        }
+      })
+      render_table()
+      return(invisible(TRUE))
+    }
+
     update_options <- function(...) {
       isolate({
         values$options <- utils::modifyList(values$options, list(...))
@@ -750,6 +771,7 @@ module_selector_table_server <- function(
       reset_visible_columns = reset_visible_columns,
       change_formatting_calls = change_formatting_calls,
       update_options = update_options,
+      set_selection_mode = set_selection_mode,
       render_table = render_table
     )
   })

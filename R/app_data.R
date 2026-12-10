@@ -24,6 +24,9 @@ data_server <- function(
       current_exp_screen = "data",
       current_exp_id = NULL,
       current_exp = NULL,
+      current_exp_ids = NULL, # all loaded experiments (>1 when comparing)
+      current_exps = NULL,
+      compare_mode = FALSE,
       current_exp_owner = FALSE,
       refresh_exp_devices = 0,
       current_exp_devices = NULL,
@@ -61,6 +64,7 @@ data_server <- function(
       values$has_any_exps <- FALSE
       values$has_exp_loaded <- FALSE
       values$current_exp_id <- NULL
+      values$current_exp_ids <- NULL
       values$has_exp_device_selected <- FALSE
       values$selected_exp_device_core_id <- NULL
     }
@@ -83,25 +87,47 @@ data_server <- function(
       return(NULL)
     }
 
-    ## load experiment =====
-    load_exp <- function(exp_id) {
+    ## load experiment(s) =====
+    # @param exp_ids one experiment id or multiple (when comparing experiments),
+    # the first one is the "current" experiment (for configuration etc.)
+    load_exp <- function(exp_ids) {
+      exp_ids <- exp_ids[!is.na(exp_ids)]
       # anything selected?
-      if (!values$has_any_exps || is_empty(exp_id) || is_na(exp_id)) {
+      if (!values$has_any_exps || is_empty(exp_ids)) {
         values$has_exp_loaded <- FALSE
         return()
       }
 
-      # new experiment selected?
-      if (!identical(values$current_exp_id, exp_id)) {
-        log_debug(ns = ns, "loading exp_id ", exp_id)
-        values$current_exp_id <- exp_id
-        values$current_exp <- get_experiments() |>
-          filter(exp_id == !!exp_id) |>
+      # new experiment(s) selected?
+      if (!identical(values$current_exp_ids, exp_ids)) {
+        log_debug(ns = ns, "loading exp_id(s) ", paste(exp_ids, collapse = ", "))
+        values$current_exp_ids <- exp_ids
+        exps <- get_experiments() |>
+          filter(exp_id %in% !!exp_ids) |>
           simplify_owner(user_id = get_user_id())
-        values$current_exp_owner <- values$current_exp$user_id == get_user_id()
-        values$current_exp_devices <- NULL
+        values$current_exps <- exps[match(exp_ids, exps$exp_id), ]
+        exp_id <- exp_ids[1]
+        if (!identical(values$current_exp_id, exp_id)) {
+          values$current_exp_id <- exp_id
+          values$current_exp <- exps |> filter(exp_id == !!exp_id)
+          values$current_exp_owner <- values$current_exp$user_id ==
+            get_user_id()
+          values$current_exp_devices <- NULL
+        }
       }
       values$has_exp_loaded <- TRUE
+    }
+
+    # are multiple experiments loaded?
+    has_multiple_exps_loaded <- reactive({
+      values$has_exp_loaded && length(values$current_exp_ids) > 1L
+    })
+
+    # compare mode (multiple experiments can be selected)
+    set_compare_mode <- function(compare) {
+      if (!identical(values$compare_mode, compare)) {
+        values$compare_mode <- compare
+      }
     }
 
     has_exp_loaded <- reactive({
@@ -225,6 +251,7 @@ data_server <- function(
         )
         # the experiment no longer exists - reset the loaded state
         values$current_exp_id <- NULL
+      values$current_exp_ids <- NULL
         values$current_exp <- NULL
         values$has_exp_loaded <- FALSE
         refresh_exps()
@@ -799,35 +826,56 @@ data_server <- function(
     ## refresh logs ======
     refresh_logs <- function() {
       # ensure everything is loaded from scratch
+      rm(list = ls(logs_by_exp), envir = logs_by_exp)
       values$refresh_logs <- values$refresh_logs + 1L
     }
 
-    # FIXME: this is not yet compatible with multiple exp loading!
-    # but already brings in the experiment name (as "exp")
+    # logs of each experiment are kept in memory (until the next refresh) so
+    # adding another experiment to a comparison doesn't re-fetch the others
+    # (the cache is cleared in refresh_logs(), the timezone is part of the key)
+    logs_by_exp <- new.env()
+
+    # logs of all loaded experiments (incl. the experiment name as "exp")
     get_logs <- reactive({
       req(values$has_exp_loaded)
-      req(values$current_exp_id)
+      req(values$current_exp_ids)
       req(values$current_exp_screen == "data")
       values$refresh_logs
-      log_info(ns = ns, user_msg = "Fetching experiment logs")
-      # safely call function
-      out <-
-        ml_get_logs(
-          exp_id = values$current_exp_id,
-          experiments = get_experiments() |>
-            select("exp_id", "exp" = "name"),
-          timezone = get_timezone()
-        ) |>
-        try_catch_cnds()
-      out |> log_cnds(ns = ns)
-      if (is.null(out$result) || nrow(out$result) == 0L) {
+      timezone <- get_timezone()
+      logs <- list()
+      for (exp_id in values$current_exp_ids) {
+        key <- paste(exp_id, timezone)
+        if (!exists(key, envir = logs_by_exp, inherits = FALSE)) {
+          log_info(
+            ns = ns,
+            user_msg = format_inline("Fetching logs for experiment #{exp_id}")
+          )
+          # safely call function
+          out <-
+            ml_get_logs(exp_id = exp_id, timezone = timezone) |>
+            try_catch_cnds()
+          out |> log_cnds(ns = ns)
+          if (is.null(out$result)) {
+            # don't cache failures
+            next
+          }
+          assign(key, out$result, envir = logs_by_exp)
+        }
+        logs[[key]] <- get(key, envir = logs_by_exp, inherits = FALSE)
+      }
+      logs <- dplyr::bind_rows(logs)
+      if (nrow(logs) == 0L) {
         return(NULL)
       }
+      # add the (current) experiment names
+      logs <- get_experiments() |>
+        select("exp_id", "exp" = "name") |>
+        right_join(logs, by = "exp_id")
       log_success(
         ns = ns,
-        user_msg = format_inline("Retrieved {nrow(out$result)} log records.")
+        user_msg = format_inline("Retrieved {nrow(logs)} log records.")
       )
-      return(out$result)
+      return(logs)
     })
 
     # RETURN ====
@@ -847,6 +895,17 @@ data_server <- function(
       save_exp = save_exp,
       get_current_exp = reactive({
         values$current_exp
+      }),
+      get_current_exp_ids = reactive({
+        values$current_exp_ids
+      }),
+      get_current_exps = reactive({
+        values$current_exps
+      }),
+      has_multiple_exps_loaded = has_multiple_exps_loaded,
+      set_compare_mode = set_compare_mode,
+      is_compare_mode = reactive({
+        values$compare_mode
       }),
       is_owner_or_admin = is_owner_or_admin,
       is_unnamed = is_unnamed,

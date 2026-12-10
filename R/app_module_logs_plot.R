@@ -14,6 +14,7 @@ logs_plot_server <- function(
     values <- reactiveValues(
       valid_plot = FALSE,
       refresh_data_plot = NULL,
+      plot_placeholder = NULL,
       zoom_stack = list(list(zoom = NULL, x_min = NULL, x_max = NULL))
     )
 
@@ -42,46 +43,178 @@ logs_plot_server <- function(
 
     ## devices ============
 
-    ## get devices
-    get_log_devices_for_table <- reactive({
+    ## devices of all loaded experiments
+    get_log_devices <- reactive({
       req(data$has_exp_loaded())
-      validate(need(data$get_logs(), "No logs available."))
-      out <- data$get_logs() |>
+      logs <- data$get_logs()
+      if (is.null(logs)) {
+        return(NULL)
+      }
+      out <- logs |>
         ml_summarize_log_devices() |>
-        select(
-          "Device" = "device",
-          "Label" = "label",
-          "Records" = "n"
-        ) |>
         try_catch_cnds()
       out |> log_cnds(ns = ns)
       return(out$result)
     })
 
-    ## devices selector table
-    log_devices <- module_selector_table_server(
-      "log_devices",
-      get_data = get_log_devices_for_table,
-      id_column = "Device",
-      # view & scrolling
-      paging = FALSE,
-      dom = "t"
+    ## device selection: one popover button per experiment with a checkbox for
+    ## each of its devices (+ show/hide all buttons). The selection of each
+    ## experiment is kept in `device_selection` (keyed by exp_id), experiments
+    ## without a selection (newly selected) count as all devices selected.
+    ## Changes only take effect with the next (Re)plot.
+    device_selection <- reactiveValues()
+    device_input_id <- function(exp_id) paste0("devices_", exp_id)
+
+    # forget the selection of experiments that are no longer loaded so they
+    # start with all devices selected again when they are selected again
+    observeEvent(
+      data$get_current_exp_ids(),
+      {
+        loaded <- as.character(data$get_current_exp_ids())
+        for (key in setdiff(names(device_selection), loaded)) {
+          device_selection[[key]] <- NULL
+        }
+      },
+      ignoreNULL = FALSE
     )
 
-    ## select all devices by default when an experiment is loaded (a newly
-    ## selected experiment always starts with all devices, i.e. all data plotted),
-    ## and whenever nothing is selected
-    devices_selected_for_exp <- reactiveVal(NULL)
-    observeEvent(log_devices$is_table_reloaded(), {
-      exp_id <- data$get_current_exp()$exp_id
-      if (
-        !identical(devices_selected_for_exp(), exp_id) ||
-          is_empty(log_devices$get_selected_ids())
-      ) {
-        log_devices$select_rows(ids = log_devices$get_all_ids())
-        devices_selected_for_exp(exp_id)
-        # plot right away (if traces are selected too)
-        refresh_plot()
+    # the selected devices (data frame with exp_id and device columns)
+    get_selected_devices <- reactive({
+      devices <- get_log_devices()
+      if (is.null(devices)) {
+        return(tibble(exp_id = integer(), device = character()))
+      }
+      devices |>
+        filter(
+          .by = "exp_id",
+          .data$device %in%
+            (device_selection[[as.character(.data$exp_id[1])]] %||%
+              .data$device)
+        ) |>
+        select("exp_id", "device")
+    })
+
+    # experiment button label (shortened experiment name)
+    get_exp_button_label <- function(exp_id, name, max_chars = 10L) {
+      if (is.na(name) || !nzchar(name)) {
+        return(paste0("#", exp_id))
+      }
+      if (nchar(name) > max_chars) {
+        name <- paste0(substr(name, 1L, max_chars - 1L), "…")
+      }
+      return(name)
+    }
+
+    # the device selection buttons ("Devices" for a single experiment, the
+    # experiment names when comparing experiments)
+    output$device_buttons <- renderUI({
+      devices <- get_log_devices()
+      if (is.null(devices) || nrow(devices) == 0) {
+        return(NULL)
+      }
+      compare <- data$is_compare_mode()
+      exps <- data$get_current_exps() |>
+        filter(.data$exp_id %in% devices$exp_id)
+      buttons <- lapply(seq_len(nrow(exps)), function(i) {
+        exp_id <- exps$exp_id[i]
+        name <- exps$name[i]
+        input_id <- device_input_id(exp_id)
+        exp_devices <- devices |> filter(.data$exp_id == !!exp_id)
+        bslib::popover(
+          actionButton(
+            ns(paste0(input_id, "_trigger")),
+            if (compare) get_exp_button_label(exp_id, name) else "Devices",
+            icon = icon("caret-down")
+          ),
+          title = if (is.na(name) || !nzchar(name)) {
+            sprintf("Experiment #%s", exp_id)
+          } else {
+            name
+          },
+          div(
+            style = "min-width: 10rem;",
+            div(
+              class = "d-flex gap-1 mb-2",
+              actionButton(
+                ns(paste0(input_id, "_show")),
+                "Show",
+                class = "btn-sm btn-outline-success flex-fill"
+              ),
+              actionButton(
+                ns(paste0(input_id, "_hide")),
+                "Hide",
+                class = "btn-sm btn-outline-danger flex-fill"
+              )
+            ),
+            checkboxGroupInput(
+              ns(input_id),
+              label = NULL,
+              choices = stats::setNames(
+                exp_devices$device,
+                exp_devices$label_device
+              ),
+              selected = isolate(device_selection[[as.character(exp_id)]]) %||%
+                exp_devices$device
+            )
+          ),
+          # default click trigger: stays open (with an X close button) until
+          # closed, the trigger is clicked again, or the user clicks elsewhere
+          # (see device_popover_close_script())
+          options = list(customClass = "ml-device-popover")
+        )
+      })
+      span(class = "ml-device-buttons d-inline-flex flex-wrap gap-2", buttons)
+    })
+
+    # observers for the device selection of each experiment (created once per
+    # experiment the first time its devices are available)
+    device_observers <- character(0)
+    observeEvent(get_log_devices(), {
+      exp_ids <- as.character(unique(get_log_devices()$exp_id))
+      for (new_key in setdiff(exp_ids, device_observers)) {
+        local({
+          key <- new_key
+          input_id <- device_input_id(key)
+          get_exp_devices <- function() {
+            devices <- isolate(get_log_devices())
+            devices$device[as.character(devices$exp_id) == key]
+          }
+          # checkbox changes (NULL = nothing checked)
+          observeEvent(
+            input[[input_id]],
+            device_selection[[key]] <- input[[input_id]] %||% character(0),
+            ignoreNULL = FALSE,
+            ignoreInit = TRUE
+          )
+          # show all
+          observeEvent(
+            input[[paste0(input_id, "_show")]],
+            {
+              all_devices <- get_exp_devices()
+              updateCheckboxGroupInput(
+                session,
+                input_id,
+                selected = all_devices
+              )
+              device_selection[[key]] <- all_devices
+            },
+            ignoreInit = TRUE
+          )
+          # hide all
+          observeEvent(
+            input[[paste0(input_id, "_hide")]],
+            {
+              updateCheckboxGroupInput(
+                session,
+                input_id,
+                selected = character(0)
+              )
+              device_selection[[key]] <- character(0)
+            },
+            ignoreInit = TRUE
+          )
+        })
+        device_observers <<- c(device_observers, new_key)
       }
     })
 
@@ -93,6 +226,12 @@ logs_plot_server <- function(
       validate(need(data$get_logs(), "No logs available."))
       out <- data$get_logs() |>
         ml_summarize_logs() |>
+        # combine across experiments
+        summarize(
+          .by = c("path", "parent", "variable", "var_w_units"),
+          n = sum(.data$n)
+        ) |>
+        arrange(.data$parent, .data$variable) |>
         select(
           "path",
           "category" = "parent",
@@ -121,10 +260,14 @@ logs_plot_server <- function(
     )
 
     ## auto-select traces when an experiment is loaded: the first experiment
-    ## starts with the OD reading, switching to another experiment keeps the
-    ## previously selected traces (those that exist in the new experiment,
+    ## starts with the OD reading, switching to other experiment(s) keeps the
+    ## previously selected traces (those that exist in the new experiment(s),
     ## falling back to the OD reading if none of them do)
     default_trace_paths <- "sensor.reading.OD"
+    # identifies the set of loaded experiments
+    get_exps_key <- function() {
+      paste(sort(data$get_current_exp_ids()), collapse = ",")
+    }
     traces_selected_for_exp <- reactiveVal(NULL)
     last_trace_selection <- reactiveVal(NULL)
 
@@ -137,7 +280,7 @@ logs_plot_server <- function(
         if (
           identical(
             traces_selected_for_exp(),
-            isolate(data$get_current_exp()$exp_id)
+            isolate(get_exps_key())
           )
         ) {
           last_trace_selection(log_traces$get_selected_ids())
@@ -147,18 +290,21 @@ logs_plot_server <- function(
     )
 
     observeEvent(log_traces$is_table_reloaded(), {
-      exp_id <- data$get_current_exp()$exp_id
-      if (!identical(traces_selected_for_exp(), exp_id)) {
+      exps_key <- get_exps_key()
+      if (!identical(traces_selected_for_exp(), exps_key)) {
         all_ids <- log_traces$get_all_ids()
         ids <- intersect(last_trace_selection(), all_ids)
         if (is_empty(ids)) {
           ids <- intersect(default_trace_paths, all_ids)
         }
         log_traces$select_rows(ids = ids)
-        traces_selected_for_exp(exp_id)
+        traces_selected_for_exp(exps_key)
         last_trace_selection(ids)
-        # plot right away (if devices are selected too)
-        refresh_plot()
+        # plot right away (unless comparing experiments, then the user first
+        # picks all experiments of interest and then plots with (Re)plot)
+        if (!data$is_compare_mode()) {
+          refresh_plot()
+        }
       }
     })
 
@@ -168,14 +314,26 @@ logs_plot_server <- function(
 
     observe({
       data$has_exp_loaded()
-      data$get_current_exp()
+      data$get_current_exp_ids()
       data$get_timezone()
       log_debug(ns = ns, "resetting plot")
       isolate({
         values$valid_plot <- FALSE
         values$zoom_stack <- list(list(zoom = NULL, x_min = NULL, x_max = NULL))
-        refresh_plot()
+        # comparing experiments: don't plot until the user hits (Re)plot
+        refresh_plot(
+          placeholder = if (data$is_compare_mode()) {
+            "Select all experiments to compare\nthen press (Re)plot"
+          }
+        )
       })
+    })
+
+    ## overlaid experiments only make sense with a duration time axis
+    observeEvent(input$exp_layout, {
+      if (input$exp_layout == "overlay" && input$time_axis != "duration") {
+        updateRadioButtons(session, "time_axis", selected = "duration")
+      }
     })
 
     ## reset zoom stack
@@ -208,7 +366,9 @@ logs_plot_server <- function(
 
     ## refresh ====
 
-    refresh_plot <- function() {
+    # @param placeholder if provided, shows this message instead of a plot
+    refresh_plot <- function(placeholder = NULL) {
+      values$plot_placeholder <- placeholder
       if (is.null(values$refresh_data_plot)) {
         values$refresh_data_plot <- 1
       } else {
@@ -228,13 +388,22 @@ logs_plot_server <- function(
       log_debug(ns = ns, "generating plot")
       this_call <- current_call()
       isolate({
+        # placeholder?
+        if (!is.null(values$plot_placeholder)) {
+          values$valid_plot <- FALSE
+          return(get_empty_plot_in_app(
+            font_size = input$font_size,
+            label = values$plot_placeholder
+          ))
+        }
         logs <- data$get_logs()
         color_aes <- input$color_aes
+        devices <- get_selected_devices()
         # empty plot?
         if (
           is.null(logs) ||
             nrow(logs) == 0 ||
-            is_empty(log_devices$get_selected_ids()) ||
+            nrow(devices) == 0 ||
             is_empty(log_traces$get_selected_ids())
         ) {
           values$valid_plot <- FALSE
@@ -255,7 +424,10 @@ logs_plot_server <- function(
         out <-
           logs |>
           get_logs_plot_in_app(
-            devices = log_devices$get_selected_ids(),
+            devices = devices,
+            # experiments side-by-side (unless overlaid in compare mode)
+            panel_exps = !(data$is_compare_mode() &&
+              identical(input$exp_layout, "overlay")),
             filter_paths = log_traces$get_selected_ids(),
             timescale = input$time_axis,
             timescale_lim = timescale_lim,
@@ -406,7 +578,7 @@ logs_plot_server <- function(
     get_logs_for_download <- reactive({
       out <- data$get_logs() |>
         get_logs_for_download_in_app(
-          devices = log_devices$get_selected_ids(),
+          devices = get_selected_devices(),
           filter_paths = log_traces$get_selected_ids()
         ) |>
         try_catch_cnds()
@@ -505,7 +677,8 @@ logs_plot_server <- function(
           time_axis = input$time_axis,
           color_aes = input$color_aes,
           legend_position = input$legend_position,
-          font_size = input$font_size
+          font_size = input$font_size,
+          exp_layout = input$exp_layout
         ))
       }
     )
@@ -515,23 +688,68 @@ logs_plot_server <- function(
 
 # @param options list of plot options (as returned by get_plot_options() from
 # logs_plot_server()) to start with, defaults are used for any missing ones
-logs_plot_ui <- function(id, plot_height = 500, options = list()) {
+# closes open device selection popovers when the user clicks anywhere outside
+# of them (the popover content is moved to the body while shown so check the
+# bootstrap popover tip, not just the bslib-popover element)
+device_popover_close_script <- function() {
+  # the X close button: drawn in the popover's text color (the default close
+  # button icon is invisible in some themes)
+  x_svg <- paste0(
+    "url(\"data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' ",
+    "viewBox='0 0 16 16'%3e%3cpath d='M.293.293a1 1 0 0 1 1.414 0L8 6.586 ",
+    "14.293.293a1 1 0 1 1 1.414 1.414L9.414 8l6.293 6.293a1 1 0 0 1-1.414 ",
+    "1.414L8 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414L6.586 8 .293 1.707a1 ",
+    "1 0 0 1 0-1.414z'/%3e%3c/svg%3e\")"
+  )
+  css <- sprintf(
+    ".ml-device-popover .btn-close {
+      background-image: none !important;
+      background-color: var(--bs-popover-body-color, var(--bs-body-color));
+      -webkit-mask: %s center / 0.55rem no-repeat;
+      mask: %s center / 0.55rem no-repeat;
+      filter: none;
+      opacity: 0.6;
+    }
+    .ml-device-popover .btn-close:hover { opacity: 1; }",
+    x_svg,
+    x_svg
+  )
+  tagList(tags$style(HTML(css)), tags$script(HTML(
+    "
+    $(document).on('click', function(e) {
+      document.querySelectorAll('.ml-device-buttons bslib-popover')
+        .forEach(function(el) {
+          if (!el.visible || !el.bsPopover) return;
+          var tip = el.bsPopover.tip;
+          if (el.triggerElement.contains(e.target) ||
+              (tip && tip.contains(e.target))) return;
+          el.bsPopover.hide();
+        });
+    });
+    "
+  ))) |>
+    tags$head() |>
+    singleton()
+}
+
+# @param compare_output_id the (namespaced) id of the output that is TRUE in
+# compare mode, the experiments layout plot option is only shown in this mode
+logs_plot_ui <- function(
+  id,
+  plot_height = 500,
+  options = list(),
+  compare_output_id = NULL
+) {
   ns <- NS(id)
 
   bslib::layout_sidebar(
     padding = 0,
+    device_popover_close_script(),
     # DATA SELECTION =====
     sidebar = bslib::sidebar(
       position = "left",
       width = "400",
       fillable = TRUE,
-      bslib::card(
-        full_screen = TRUE,
-        min_height = 150,
-        max_height = 200,
-        padding = 0,
-        module_selector_table_ui(ns("log_devices"))
-      ),
       bslib::card(
         full_screen = TRUE,
         min_height = 300,
@@ -565,6 +783,18 @@ logs_plot_ui <- function(id, plot_height = 500, options = list()) {
           selected = options$time_axis %||% "datetime",
           inline = TRUE
         ),
+        # experiments layout (only available when comparing experiments)
+        if (!is.null(compare_output_id)) {
+          conditionalPanel(
+            condition = sprintf("output['%s']", compare_output_id),
+            selectInput(
+              ns("exp_layout"),
+              "Experiments:",
+              choices = c("side-by-side", "overlay"),
+              selected = options$exp_layout %||% "side-by-side"
+            )
+          )
+        },
         selectInput(
           ns("color_aes"),
           "Color:",
@@ -604,16 +834,19 @@ logs_plot_ui <- function(id, plot_height = 500, options = list()) {
         min_height = 300,
         div(
           id = ns("data_plot_actions"),
-          fluidRow(
-            column(
-              width = 4,
+          # left: data controls + device selection, center: zoom, right: plot
+          # and downloads (left and right balance each other to center zoom)
+          div(
+            class = "d-flex align-items-center gap-2",
+            div(
+              class = "d-flex flex-wrap align-items-center gap-2",
+              style = "flex: 1 1 0;",
               actionButton(
                 ns("fetch_data"),
                 NULL,
                 icon = icon("cloud-download-alt")
               ) |>
                 add_tooltip("Fetch the most recent data from the data base."),
-              spaces(1),
               actionButton(
                 ns("reset_cache"),
                 NULL,
@@ -621,11 +854,11 @@ logs_plot_ui <- function(id, plot_height = 500, options = list()) {
               ) |>
                 add_tooltip(
                   "Reset local cache (only necessary if experiment configuration changed)."
-                )
+                ),
+              uiOutput(ns("device_buttons"), inline = TRUE)
             ),
-            column(
-              width = 4,
-              align = "center",
+            div(
+              style = "flex: 0 0 auto;",
               actionButton(
                 ns("zoom_all"),
                 "",
@@ -655,9 +888,9 @@ logs_plot_ui <- function(id, plot_height = 500, options = list()) {
                 add_tooltip("Revert to previous view") |>
                 shinyjs::disabled()
             ),
-            column(
-              width = 4,
-              align = "right",
+            div(
+              class = "d-flex justify-content-end align-items-center",
+              style = "flex: 1 1 0;",
               actionButton(
                 ns("plot_refresh"),
                 "(Re)plot",

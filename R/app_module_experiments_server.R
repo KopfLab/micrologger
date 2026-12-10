@@ -86,6 +86,31 @@ experiments_server <- function(
       values$new_exp_id <- NULL
     })
 
+    ## compare experiments (multi-selection) toggle
+    observeEvent(input$compare_experiments, {
+      compare <- !data$is_compare_mode()
+      data$set_compare_mode(compare)
+      experiments$set_selection_mode(if (compare) "multiple" else "single")
+      updateActionButton(
+        session,
+        "compare_experiments",
+        label = if (compare) "Single" else "Compare",
+        icon = icon(if (compare) "1" else "layer-group")
+      )
+      shinyjs::html(
+        "experiments_footer",
+        if (compare) {
+          "Select the experiments you want to compare."
+        } else {
+          "Select the experiment you want to work with or add a new experiment."
+        }
+      )
+    })
+
+    ## compare mode for client side conditions (e.g. plot options)
+    output$compare_mode <- reactive(data$is_compare_mode())
+    outputOptions(output, "compare_mode", suspendWhenHidden = FALSE)
+
     ## change group
     observeEvent(data$get_group(), {
       # unselect experiments
@@ -103,7 +128,7 @@ experiments_server <- function(
     )
     observe(
       {
-        data$load_exp(experiments$get_selected_ids()[1])
+        data$load_exp(experiments$get_selected_ids())
         isolate({
           if (data$has_exp_loaded()) {
             # these will only run if the correct screen is selected
@@ -123,9 +148,13 @@ experiments_server <- function(
     ## generate experiment tabset
     output$experiment_tabset <- renderUI({
       req(data$has_exp_loaded())
+      # comparing experiments: only the data tab is available
+      only_data <- data$has_multiple_exps_loaded()
       bslib::navset_card_pill(
         id = ns("tabset"),
-        selected = if (data$is_owner_or_admin() && data$is_unnamed()) {
+        selected = if (only_data) {
+          "data"
+        } else if (data$is_owner_or_admin() && data$is_unnamed()) {
           "configuration"
         } else if (data$is_owner_or_admin()) {
           isolate(data$get_screen())
@@ -140,15 +169,19 @@ experiments_server <- function(
           value = "data",
           "Data",
           # keep the plot options from the previous experiment
-          logs_plot_ui(ns("logs_plot"), options = logs$get_plot_options())
+          logs_plot_ui(
+            ns("logs_plot"),
+            options = logs$get_plot_options(),
+            compare_output_id = ns("compare_mode")
+          )
         ),
-        if (data$is_owner_or_admin()) {
+        if (!only_data && data$is_owner_or_admin()) {
           generate_experiment_configuration_ui(
             ns = ns,
             exp = data$get_current_exp()
           )
         },
-        if (data$is_owner_or_admin()) {
+        if (!only_data && data$is_owner_or_admin()) {
           generate_device_control_ui(ns = ns)
         },
         bslib::nav_spacer()

@@ -191,11 +191,13 @@ ml_summarize_log_devices <- function(
   }
   logs |>
     summarize(
-      .by = "device",
+      .by = c("exp_id", "device"),
       # to make sure there's no problem with cached label
-      label = utils::tail(label, n = 1L),
+      label = utils::tail(.data$label, n = 1L),
+      label_device = utils::tail(.data$label_device, n = 1L),
       n = n()
-    )
+    ) |>
+    arrange(.data$exp_id, tolower(.data$label_device))
 }
 
 #' Summarize logs
