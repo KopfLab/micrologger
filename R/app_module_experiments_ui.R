@@ -15,7 +15,7 @@ experiments_ui <- function(id) {
         icon = icon("flask"),
         bslib::card(
           full_screen = TRUE,
-          max_height = 350,
+          max_height = 365,
           bslib::layout_sidebar(
             sidebar = bslib::sidebar(
               position = "left",
